@@ -91,7 +91,7 @@ enum AppChrome {
 
     /// The version the bundle carries. Run outside a bundle, as in a debug build, it is the current one.
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.4"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.5"
     }
 
     static var versionText: String {
@@ -240,5 +240,136 @@ struct RowHover: ViewModifier {
         content
             .background(hovering ? surface.control : Color.clear, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onHover { hovering = $0 }
+    }
+}
+
+// MARK: Hover hints
+
+extension View {
+    /// The text that says what a control does, shown beside the pointer shortly after it comes to rest there.
+    /// It takes the place of SwiftUI's `help` for every plain string in the app, as the system's tooltip takes
+    /// well over a second to come.
+    func help(_ text: String) -> some View {
+        modifier(HoverHint(text: text))
+    }
+}
+
+private struct HoverHint: ViewModifier {
+    var text: String
+    @State private var inside = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                inside = hovering
+                if hovering {
+                    HintPanel.shared.schedule(text)
+                } else {
+                    HintPanel.shared.cancel(text)
+                }
+            }
+            .onChange(of: text) { old, new in
+                // A button that changes what it does while the pointer is on it says the new thing.
+                guard inside else { return }
+                HintPanel.shared.cancel(old)
+                HintPanel.shared.schedule(new)
+            }
+            .onDisappear {
+                if inside { HintPanel.shared.cancel(text) }
+            }
+            .accessibilityHint(Text(text))
+    }
+}
+
+/// One small window for all hints. It never takes a click or the keyboard, and goes away with the next click,
+/// key, or turn of the wheel.
+final class HintPanel {
+    static let shared = HintPanel()
+
+    private var panel: NSPanel?
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private var pending: DispatchWorkItem?
+    private var wanted = ""
+    private var lastShown = Date.distantPast
+    private var monitor: Any?
+
+    private static let delay = 0.6
+    private static let maxWidth: CGFloat = 280
+    private static let pad = NSSize(width: 8, height: 5)
+
+    func schedule(_ text: String) {
+        guard !text.isEmpty else { return }
+        pending?.cancel()
+        wanted = text
+        // Moving from one button to the next keeps the hints coming without the wait.
+        let wait = panel?.isVisible == true || Date().timeIntervalSince(lastShown) < 0.4 ? 0.05 : HintPanel.delay
+        let work = DispatchWorkItem { [weak self] in self?.show(text) }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    func cancel(_ text: String) {
+        guard wanted == text else { return }
+        hide()
+    }
+
+    private func hide() {
+        pending?.cancel()
+        pending = nil
+        wanted = ""
+        if panel?.isVisible == true {
+            lastShown = Date()
+            panel?.orderOut(nil)
+        }
+    }
+
+    private func show(_ text: String) {
+        guard wanted == text, NSApp.isActive, NSEvent.pressedMouseButtons == 0 else { return }
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        panel.appearance = NSApp.keyWindow?.effectiveAppearance ?? NSApp.effectiveAppearance
+        label.stringValue = text
+        label.preferredMaxLayoutWidth = HintPanel.maxWidth
+        let fit = label.sizeThatFits(NSSize(width: HintPanel.maxWidth, height: 400))
+        let size = NSSize(width: ceil(fit.width) + HintPanel.pad.width * 2, height: ceil(fit.height) + HintPanel.pad.height * 2)
+        label.frame = NSRect(x: HintPanel.pad.width, y: HintPanel.pad.height, width: ceil(fit.width), height: ceil(fit.height))
+        let mouse = NSEvent.mouseLocation
+        var origin = NSPoint(x: mouse.x + 12, y: mouse.y - size.height - 18)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.visibleFrame {
+            origin.x = min(max(origin.x, screen.minX + 4), screen.maxX - size.width - 4)
+            // No room under the pointer: the hint goes above it.
+            if origin.y < screen.minY + 4 { origin.y = mouse.y + 18 }
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFront(nil)
+        if monitor == nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
+                self?.hide()
+                return event
+            }
+        }
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = true
+        panel.ignoresMouseEvents = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        let box = NSVisualEffectView()
+        box.material = .toolTip
+        box.state = .active
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 5
+        box.layer?.masksToBounds = true
+        label.font = AppChrome.nsFont(11)
+        label.textColor = .labelColor
+        label.isSelectable = false
+        box.addSubview(label)
+        panel.contentView = box
+        return panel
     }
 }

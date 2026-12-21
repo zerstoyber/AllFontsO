@@ -44,9 +44,12 @@ struct InsertionDrop: ViewModifier {
                     edge: $edge,
                     height: height,
                     allowsInside: allowsInside,
+                    isReorder: isReorder,
                     perform: perform
                 )
             )
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(.easeOut(duration: 0.12), value: edge)
             .onChange(of: othersHovered) { _, value in
                 hoveringOthers?(value)
             }
@@ -88,12 +91,19 @@ struct InsertionDrop: ViewModifier {
         @Binding var edge: DropEdge?
         var height: CGFloat
         var allowsInside: Bool
+        var isReorder: ([FontDragItem]) -> Bool
         var perform: ([FontDragItem], DropEdge) -> Bool
 
         func dropEntered(info: DropInfo) {
             hovering = true
-            items = nil
             edge = side(of: info)
+            // A drag from inside the app is known already. The pasteboard is only read for a drag from elsewhere,
+            // and never on the main thread's time.
+            if let current = FontDragSession.shared.current {
+                items = [current]
+                return
+            }
+            items = nil
             FontDragItem.load(info.itemProviders(for: [UTType.json])) { loaded in
                 items = loaded
             }
@@ -102,7 +112,9 @@ struct InsertionDrop: ViewModifier {
         func dropUpdated(info: DropInfo) -> DropProposal? {
             let side = side(of: info)
             if edge != side { edge = side }
-            return DropProposal(operation: .move)
+            // The pointer shows what the drop does: a plus when the fonts are added here, plain when rows move.
+            let adds = items.map { !isReorder($0) } ?? false
+            return DropProposal(operation: adds ? .copy : .move)
         }
 
         func dropExited(info: DropInfo) {
@@ -114,8 +126,13 @@ struct InsertionDrop: ViewModifier {
             let landing = side(of: info)
             hovering = false
             edge = nil
-            if let items {
-                return perform(items, landing)
+            if let dropped = FontDragSession.shared.current.map({ [$0] }) ?? items {
+                // The drop is answered first and carried out on the next turn: the rows change with it, and a row
+                // that goes away while its own drag is still ending leaves the window unresponsive.
+                DispatchQueue.main.async {
+                    _ = perform(dropped, landing)
+                }
+                return true
             }
             FontDragItem.load(info.itemProviders(for: [UTType.json])) { loaded in
                 _ = perform(loaded, landing)

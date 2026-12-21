@@ -921,7 +921,9 @@ private struct ChatFontCard: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onSelect(face) }
-        .draggable(FontDragItem(identities: folded ? family.map(\.identity) : [face.identity]))
+        .fontDrag(title: face.family, count: folded ? family.count : 1) {
+            FontDragItem(identities: folded ? family.map(\.identity) : [face.identity])
+        }
         .help("Click to select it. Command-click adds another font, Shift-click selects a range. Drag it onto a list, Pinned, or a mode of the preview.")
         .contextMenu {
             Menu(folded ? "Add this family to list" : "Add this cut to list") {

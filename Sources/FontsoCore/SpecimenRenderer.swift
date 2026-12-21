@@ -238,9 +238,23 @@ public enum SpecimenRenderer {
         var baseline = canvasHeight - pad - ascent
         for line in lines {
             context.textPosition = CGPoint(x: 4, y: baseline)
-            CTLineDraw(line, context)
+            drawOwnGlyphs(line, font: font, in: context)
             baseline -= rowHeight
         }
         return context.makeImage()
+    }
+
+    /// Draws the letters of a line that the font itself has. Core Text sets a letter the font lacks in another
+    /// font; such a letter keeps its room and stays empty, so the sample never shows a foreign font.
+    public static func drawOwnGlyphs(_ line: CTLine, font: CTFont, in context: CGContext) {
+        let own = CTFontCopyPostScriptName(font)
+        for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            if let value = attributes[kCTFontAttributeName as String] {
+                let used = value as! CTFont
+                guard CFEqual(used, font) || CFEqual(CTFontCopyPostScriptName(used), own) else { continue }
+            }
+            CTRunDraw(run, context, CFRange(location: 0, length: 0))
+        }
     }
 }

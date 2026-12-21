@@ -428,6 +428,21 @@ final class FontsoTests: XCTestCase {
         XCTAssertGreaterThan(image.height, 20)
     }
 
+    func testSpecimenLineLeavesMissingLettersEmpty() throws {
+        let path = "/System/Library/Fonts/Supplemental/Arial.ttf"
+        // Arial has no Chinese: the line keeps its room and draws nothing, instead of borrowing another font.
+        let missing = try XCTUnwrap(SpecimenRenderer.line(filePath: path, faceIndex: 0, text: "漢字漢字", pointSize: 28))
+        XCTAssertFalse(hasInk(missing))
+        let present = try XCTUnwrap(SpecimenRenderer.line(filePath: path, faceIndex: 0, text: "Hand", pointSize: 28))
+        XCTAssertTrue(hasInk(present))
+    }
+
+    private func hasInk(_ image: CGImage) -> Bool {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let length = CFDataGetLength(data)
+        return stride(from: 3, to: length, by: 4).contains { bytes[$0] != 0 }
+    }
+
     func testResearchPreviewRepeatsTheLastSuggestions() {
         let previous = ResearchMessage(
             id: 1, chatID: 1, role: "assistant",

@@ -246,7 +246,7 @@ struct ShapeView: View {
             .padding(.bottom, 2)
             .contentShape(Rectangle())
             .onTapGesture { select(face) }
-            .draggable(FontDragItem(identities: store.identitiesForDrag(face)))
+            .fontDrag(title: face.family) { FontDragItem(identities: store.identitiesForDrag(face)) }
             SpecimenEditor(
                 text: $sample,
                 face: face,

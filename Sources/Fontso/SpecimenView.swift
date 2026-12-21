@@ -230,6 +230,8 @@ struct SpecimenView: View {
     @AppStorage("fontso.info.metadata") private var metadataOpen = true
     @AppStorage("fontso.info.activation") private var infoOpen = true
     @AppStorage("fontso.info.lists") private var listsOpen = false
+    @AppStorage("fontso.info.categories") private var categoriesOpen = false
+    @AppStorage("fontso.info.superfamily") private var superfamilyOpen = true
     @State private var fileWholeFamily = true
     @AppStorage("fontso.info.notes") private var notesOpen = false
     @AppStorage("fontso.info.license") private var licenseOpen = false
@@ -1150,7 +1152,7 @@ struct SpecimenView: View {
             copiedCode = ""
             characterQuery = ""
             if face?.category == .unclassified {
-                listsOpen = true
+                categoriesOpen = true
             }
         }
         .task(id: face?.postscriptName) {
@@ -1196,8 +1198,10 @@ struct SpecimenView: View {
             }
             .padding(.top, 6)
             .padding(.bottom, 6)
+            superfamilySection(face)
             metadataSection(face)
             infoSection(face)
+            categorySection(face)
             listSection(face)
             licenseSection([face])
             if !FontFeatures.list(filePath: face.filePath, faceIndex: face.faceIndex).isEmpty {
@@ -1966,21 +1970,10 @@ struct SpecimenView: View {
                 store.choose(LibraryStore.FontPick(anchor: face.id, ids: unit.map(\.id)), in: previewPicks)
             }
             .contextMenu {
-                activationMenu(for: face, family: family, folded: folded)
-                if viewIsList {
-                    Button("Remove from list", role: .destructive) {
-                        offerRemoval(face, family: family, folded: folded)
-                    }
-                }
+                sliceMenu(face, family: family, folded: folded)
             }
-            .draggable(FontDragItem(identities: dragIdentities(face, family: family, folded: folded)))
-            if leads {
-                let related = store.superfamilyNames(around: face.family)
-                if !related.isEmpty {
-                    SuperfamilyLinks(names: related, ink: ink) { name in
-                        store.showFamily(name)
-                    }
-                }
+            .fontDrag(title: face.family, count: folded ? family.count : 1) {
+                FontDragItem(identities: dragIdentities(face, family: family, folded: folded))
             }
             Group {
                 if store.selectionAnchor == face.id {
@@ -1999,11 +1992,16 @@ struct SpecimenView: View {
                         onFocus: { store.selectInPreview(face, scroll: false) }
                     )
                 } else {
-                    FamilySample(face: face, text: specimenText, size: specimenSize)
+                    StaticSample(
+                        face: face,
+                        text: specimenText,
+                        pointSize: specimenSize,
+                        tracking: tracking * specimenSize,
+                        leading: leading,
+                        variations: store.axisValues[face.id] ?? [:],
+                        featureOverrides: featureOverrides
+                    )
                         .foregroundStyle(ink)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             let unit = folded ? family : [face]
@@ -2016,6 +2014,8 @@ struct SpecimenView: View {
         // A plain rectangle: a colour alone as the background comes out with rounded corners on recent macOS,
         // which does not go with the straight lines between the cuts of an open family.
         .background { Rectangle().fill(Color(nsColor: ground)) }
+        // A cut that is being dragged steps back until it is dropped.
+        .opacity(FontDragSession.shared.draggedIdentities.contains(face.identity) ? 0.4 : 1)
         .modifier(PreviewReorder(
             list: viewIsList,
             shown: Set(viewFaces.map(\.identity)),
@@ -2572,22 +2572,31 @@ private struct PreviewReorder: ViewModifier {
         8482: "&trade;"
     ]
 
+    /// The other branches of the family, such as the Sans and the Condensed beside the Mono. A click shows that one.
+    @ViewBuilder
+    private func superfamilySection(_ face: FontFace) -> some View {
+        let related = store.superfamilyNames(around: face.family)
+        if !related.isEmpty {
+            InfoGroup(isExpanded: $superfamilyOpen) {
+                FlowNames(names: related, ink: ink) { name in
+                    store.showFamily(name)
+                }
+                .padding(.top, 2)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Superfamily")
+                    Text("\(related.count)")
+                        .font(AppChrome.type())
+                        .foregroundStyle(tone.half)
+                }
+            }
+        }
+    }
+
     private func metadataSection(_ face: FontFace) -> some View {
         InfoGroup("Metadata", isExpanded: $metadataOpen) {
             VStack(alignment: .leading, spacing: 0) {
                 meta("Family", face.family)
-                let related = store.superfamilyNames(around: face.family)
-                if !related.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Superfamily")
-                            .font(AppChrome.type())
-                            .foregroundStyle(ink.opacity(0.5))
-                        SuperfamilyLinks(names: related, ink: ink) { name in
-                            store.showFamily(name)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
                 meta("Style", face.style)
                 meta("Full name", face.fullName)
                 meta("PostScript", face.postscriptName)
@@ -2657,65 +2666,107 @@ private struct PreviewReorder: ViewModifier {
         }
     }
 
+    /// The standard lists of the navigation: Serif, Sans, Script and the others. A font can be in several.
+    private func categorySection(_ face: FontFace) -> some View {
+        let familyCount = store.familyFaceCount(face)
+        return InfoGroup(isExpanded: $categoriesOpen) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("A font can belong to more than one category.")
+                    .font(.uiCaption)
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)], alignment: .leading, spacing: 6) {
+                    ForEach(FontCategory.allCases, id: \.self) { category in
+                        let selected = store.isInStandardList(category, face)
+                        Button {
+                            store.toggleStandardList(category, for: face, familyWide: fileWholeFamily && familyCount > 1)
+                        } label: {
+                            HStack(spacing: 5) {
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.uiCaption.weight(.bold))
+                                }
+                                Text(category.rawValue)
+                            }
+                            .font(.uiCallout.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(selected ? Color(nsColor: paper) : ink)
+                            .background(selected ? ink : Color.clear, in: Capsule())
+                            .overlay(Capsule().stroke(selected ? Color.clear : ink.opacity(0.45), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Put this font in \(category.rawValue), or take it out")
+                    }
+                }
+                wholeFamilyToggle(familyCount)
+            }
+            .padding(.top, 2)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Categories")
+                Text(store.standardListLabel(face))
+                    .font(AppChrome.type())
+                    .foregroundStyle(tone.half)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wholeFamilyToggle(_ familyCount: Int) -> some View {
+        if familyCount > 1 {
+            Toggle("Apply to all \(familyCount) styles", isOn: $fileWholeFamily)
+                .font(.uiCallout)
+                .help("File every style of the family at once")
+        }
+    }
+
+    /// The user's own lists this font is in, and a plus that puts it into another one.
     private func listSection(_ face: FontFace) -> some View {
         let lists = store.lists(containing: face)
         let familyCount = store.familyFaceCount(face)
+        let targets = fileWholeFamily && familyCount > 1
+            ? store.cuts(in: face.family).map(\.identity)
+            : store.facesForAction(from: [face]).map(\.identity)
+        let member = Set(lists.map(\.id))
         return InfoGroup("Lists", isExpanded: $listsOpen) {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Standard list")
-                        .font(.uiSubheadline.weight(.semibold))
-                    Text("A font can belong to more than one standard list.")
+            VStack(alignment: .leading, spacing: 8) {
+                if lists.isEmpty {
+                    Text("This font is not in a list yet. Add it with the plus.")
                         .font(.uiCaption)
                         .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)], alignment: .leading, spacing: 6) {
-                        ForEach(FontCategory.allCases, id: \.self) { category in
-                            let selected = store.isInStandardList(category, face)
+                }
+                FlexibleNames(spacing: 5) {
+                    ForEach(lists) { list in
+                        Button(store.menuTitle(list)) {
+                            store.filter = .group(list.id)
+                        }
+                        .buttonStyle(.chip())
+                        .help("Show the list \(list.name)")
+                    }
+                    ChipMenu(symbol: "plus", help: "Add this font to a list") {
+                        ForEach(store.menuGroups) { group in
                             Button {
-                                store.toggleStandardList(category, for: face, familyWide: fileWholeFamily && familyCount > 1)
+                                store.addToGroup(group.id, identities: targets)
                             } label: {
-                                HStack(spacing: 5) {
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.uiCaption.weight(.bold))
-                                    }
-                                    Text(category.rawValue)
+                                if member.contains(group.id) {
+                                    Label(store.menuTitle(group), systemImage: "checkmark")
+                                } else {
+                                    Text(store.menuTitle(group))
                                 }
-                                .font(.uiCallout.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .foregroundStyle(selected ? Color(nsColor: paper) : ink)
-                                .background(selected ? ink : Color.clear, in: Capsule())
-                                .overlay(Capsule().stroke(selected ? Color.clear : ink.opacity(0.45), lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
-                            .help("Put this font in \(category.rawValue), or take it out")
+                            .disabled(member.contains(group.id))
                         }
-                    }
-                    if familyCount > 1 {
-                        Toggle("Apply to all \(familyCount) styles", isOn: $fileWholeFamily)
-                            .font(.uiCallout)
-                            .help("File every style of the family at once")
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Your lists")
-                        .font(.uiSubheadline.weight(.semibold))
-                    if lists.isEmpty {
-                        Text("This font is not in a list.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 6) {
-                            ForEach(lists) { list in
-                                Button(list.name) {
-                                    store.filter = .group(list.id)
-                                }
-                                .buttonStyle(.paper)
-                                .help("Show the list \(list.name)")
-                            }
+                        if !store.menuGroups.isEmpty {
+                            Divider()
+                        }
+                        Button("New list…") {
+                            store.newGroupMembers = targets
+                            store.showNewGroup = true
                         }
                     }
                 }
+                wholeFamilyToggle(familyCount)
             }
             .padding(.top, 2)
         }
@@ -2867,6 +2918,55 @@ private struct PreviewReorder: ViewModifier {
         .buttonStyle(.chip(on: active))
         .disabled(!acting.contains { active ? $0.canDeactivate : $0.canActivate })
         .help(activationHelp(acting, single: face))
+    }
+
+    /// The quick actions on a cut's name in the preview. They act on the whole selection when the cut is part of it.
+    @ViewBuilder
+    private func sliceMenu(_ face: FontFace, family: [FontFace], folded: Bool) -> some View {
+        let acting = store.facesForAction(from: folded ? family : [face])
+        let identities = acting.map(\.identity)
+        let pinned = acting.allSatisfy { store.isPinned($0) }
+        let many = acting.count > 1
+        Button(pinned ? (many ? "Unpin \(acting.count)" : "Unpin") : (many ? "Pin \(acting.count)" : "Pin")) {
+            if pinned {
+                let gone = Set(identities)
+                store.pinnedIdentities.removeAll { gone.contains($0) }
+            } else {
+                for item in acting where !store.isPinned(item) {
+                    store.togglePin(item)
+                }
+            }
+        }
+        Menu(many ? "Add \(acting.count) to list" : "Add to list") {
+            ForEach(store.menuGroups) { group in
+                Button(store.menuTitle(group)) {
+                    store.addToGroup(group.id, identities: identities)
+                }
+            }
+            if !store.menuGroups.isEmpty {
+                Divider()
+            }
+            Button("New list…") {
+                store.newGroupMembers = identities
+                store.showNewGroup = true
+            }
+        }
+        Button("Send to Use") { store.addToPlayground(identities) }
+        Button("Show Info") { store.selectInPreview(face, scroll: false, showInfo: true) }
+        Divider()
+        activationMenu(for: face, family: family, folded: folded)
+        Divider()
+        Button("Copy name") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(folded ? face.family : "\(face.family) \(face.style)", forType: .string)
+        }
+        Button("Show in Finder") { store.reveal(face) }
+        if viewIsList {
+            Divider()
+            Button("Remove from list", role: .destructive) {
+                offerRemoval(face, family: family, folded: folded)
+            }
+        }
     }
 
     @ViewBuilder
@@ -3086,7 +3186,7 @@ class InkTextView: NSTextView {
 
     init() {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = OwnGlyphLayoutManager()
         layout.usesFontLeading = false
         layout.delegate = lines
         storage.addLayoutManager(layout)
@@ -3136,6 +3236,13 @@ class InkTextView: NSTextView {
 
     /// Sets the room the ink of these fonts needs around the text, and lays the text out again when it changed.
     func fit(fonts: [NSFont]) {
+        if let own = layoutManager as? OwnGlyphLayoutManager {
+            let names = Set(fonts.map(\.fontName))
+            if own.ownFonts != names {
+                own.ownFonts = names
+                needsDisplay = true
+            }
+        }
         var top: CGFloat = 0
         var bottom: CGFloat = 0
         for font in fonts {
@@ -3154,6 +3261,11 @@ class InkTextView: NSTextView {
     /// The height that shows the whole text: from the top margin to the ink under the last line, plus the margin.
     func fittedHeight() -> CGFloat? {
         guard let layoutManager, let textContainer else { return nil }
+        return InkTextView.fittedHeight(layoutManager, textContainer, bottom: lines.bottom, inset: textContainerInset)
+    }
+
+    /// The same measure for a layout without a text view, as the samples drawn as pictures have.
+    static func fittedHeight(_ layoutManager: NSLayoutManager, _ textContainer: NSTextContainer, bottom: CGFloat, inset: NSSize) -> CGFloat {
         layoutManager.ensureLayout(for: textContainer)
         var height = layoutManager.usedRect(for: textContainer).height
         let glyphs = layoutManager.numberOfGlyphs
@@ -3163,9 +3275,29 @@ class InkTextView: NSTextView {
             var range = NSRange()
             let rect = layoutManager.lineFragmentRect(forGlyphAt: glyphs - 1, effectiveRange: &range)
             let baseline = layoutManager.location(forGlyphAt: range.location).y
-            height += lines.bottom - (rect.height - baseline)
+            height += bottom - (rect.height - baseline)
         }
-        return max(height + textContainerInset.height * 2, 44)
+        return max(height + inset.height * 2, 44)
+    }
+}
+
+/// Draws only the letters set in the sample's own fonts. TextKit sets a letter a font lacks in another font;
+/// such a letter keeps its room and stays empty, so a sample never shows a foreign font.
+final class OwnGlyphLayoutManager: NSLayoutManager {
+    /// PostScript names of the fonts the text is meant to be drawn in. Nil draws everything.
+    var ownFonts: Set<String>?
+
+    override func showCGGlyphs(
+        _ glyphs: UnsafePointer<CGGlyph>,
+        positions: UnsafePointer<CGPoint>,
+        count glyphCount: Int,
+        font: NSFont,
+        textMatrix: CGAffineTransform,
+        attributes: [NSAttributedString.Key: Any] = [:],
+        in context: CGContext
+    ) {
+        if let ownFonts, !ownFonts.contains(font.fontName) { return }
+        super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
     }
 }
 
@@ -3339,7 +3471,37 @@ private struct EditingSample: View {
     var placeholder: Bool
     var placeholderInk: Color
     var onFocus: () -> Void
-    @State private var height: CGFloat = 120
+    @State private var height: CGFloat
+
+    init(
+        text: Binding<String>,
+        face: FontFace,
+        pointSize: Double,
+        tracking: Double,
+        leading: Double,
+        textColor: NSColor,
+        background: NSColor,
+        variations: [UInt32: Double],
+        features: [[CFString: Any]],
+        placeholder: Bool,
+        placeholderInk: Color,
+        onFocus: @escaping () -> Void
+    ) {
+        _text = text
+        self.face = face
+        self.pointSize = pointSize
+        self.tracking = tracking
+        self.leading = leading
+        self.textColor = textColor
+        self.background = background
+        self.variations = variations
+        self.features = features
+        self.placeholder = placeholder
+        self.placeholderInk = placeholderInk
+        self.onFocus = onFocus
+        // Starts as tall as the picture it takes the place of, so the card does not jump when it is clicked.
+        _height = State(initialValue: SampleHeights.shared[face.id] ?? 120)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -3357,6 +3519,7 @@ private struct EditingSample: View {
                 onFocus: onFocus
             )
             .frame(maxWidth: .infinity, minHeight: max(height, 44), alignment: .topLeading)
+            .onChange(of: height) { _, value in SampleHeights.shared[face.id] = value }
             if placeholder {
                 Text("Type here")
                     .foregroundStyle(placeholderInk)
@@ -3371,33 +3534,6 @@ private struct EditingSample: View {
 }
 
 /// The other branches of a superfamily, named so a Mono can open its Sans or its Condensed.
-private struct SuperfamilyLinks: View {
-    var names: [String]
-    var ink: Color
-    var action: (String) -> Void
-    @State private var expanded = false
-
-    var body: some View {
-        let shown = expanded ? names : Array(names.prefix(6))
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Superfamily")
-                    .font(AppChrome.type(10, weight: .medium))
-                    .foregroundStyle(ink.opacity(0.45))
-                if names.count > 6, !expanded {
-                    Button("\(names.count - 6) more") { expanded = true }
-                        .buttonStyle(.plain)
-                        .font(AppChrome.type(10))
-                        .foregroundStyle(ink.opacity(0.7))
-                }
-            }
-            FlowNames(names: shown, ink: ink, action: action)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, names.isEmpty ? 0 : 4)
-    }
-}
-
 /// Names on as many lines as they need, so a long superfamily does not force a sideways scroll.
 private struct FlowNames: View {
     var names: [String]
@@ -3465,7 +3601,10 @@ enum SpecimenFont {
         }.joined(separator: "|")
         let key = "\(path)\n\(index)\n" + variations.keys.sorted().map { "\($0):\(variations[$0] ?? 0)" }.joined(separator: ",") + "\n" + featureKey
         let descriptor: CTFontDescriptor
-        if let cached = descriptors[key] {
+        lock.lock()
+        let cached = descriptors[key]
+        lock.unlock()
+        if let cached {
             descriptor = cached
         } else {
             let url = WebfontUnpacker.openableURL(path) as CFURL
@@ -3481,14 +3620,18 @@ enum SpecimenFont {
                 next = CTFontDescriptorCreateCopyWithAttributes(next, [kCTFontFeatureSettingsAttribute: features] as CFDictionary)
             }
             // Dragging an axis asks for a new descriptor at every step; the store starts over before it grows large.
+            lock.lock()
             if descriptors.count > 4_000 { descriptors.removeAll(keepingCapacity: true) }
             descriptors[key] = next
+            lock.unlock()
             descriptor = next
         }
         return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
     }
 
     private static var descriptors: [String: CTFontDescriptor] = [:]
+    /// The samples that are not being typed in are drawn off the main thread and make their fonts there.
+    private static let lock = NSLock()
 }
 
 /// An editable text view drawn with one font file. Also used by the Playground, so it stays internal.
@@ -3776,13 +3919,18 @@ private final class AlignColumnView: NSView {
         let shift = shifts[face.id] ?? 0
         let step = max(pointSize * leading, pointSize)
         let lines = wrappedLines(face, width: width, color: color)
+        let font = SpecimenFont.make(path: face.filePath, index: face.faceIndex, size: pointSize, variations: [:])
         let topReserve: CGFloat = stacked ? 4 : 22
         context.saveGState()
         context.clip(to: CGRect(x: x, y: 0, width: max(width, 1), height: max(bounds.height - topReserve, 1)))
         for (lineIndex, line) in lines.enumerated() {
             context.textMatrix = .identity
             context.textPosition = CGPoint(x: x, y: baseline + shift - CGFloat(lineIndex) * step)
-            CTLineDraw(line, context)
+            if let font {
+                SpecimenRenderer.drawOwnGlyphs(line, font: font, in: context)
+            } else {
+                CTLineDraw(line, context)
+            }
         }
         context.restoreGState()
     }

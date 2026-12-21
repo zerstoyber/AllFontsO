@@ -279,6 +279,8 @@ final class LibraryStore {
     var newGroupName = ""
     /// The list a new list goes into; 0 for the top level.
     var newGroupParent: Int64 = 0
+    /// Fonts that go straight into the list being created, when it is made from a font's Info.
+    var newGroupMembers: [String] = []
     /// Lists whose sub-lists are folded away in the sidebar.
     var collapsedGroups: Set<Int64> = LibraryStore.loadCollapsedGroups() {
         didSet {
@@ -2058,6 +2060,7 @@ final class LibraryStore {
     /// Drops rendered samples, Shape letter drawings, and unpacked webfonts. The next draw and open rebuild them.
     func clearFontCaches() {
         SampleLineCache.clear()
+        StaticSampleRenderer.clear()
         FontShape.resetCache()
         WebfontUnpacker.clearCache()
         statusText = "Font cache cleared."
@@ -2785,8 +2788,10 @@ final class LibraryStore {
     func commitNewGroup() {
         let name = newGroupName
         let parent = groups.contains { $0.id == newGroupParent } ? newGroupParent : 0
+        let members = newGroupMembers
         newGroupName = ""
         newGroupParent = 0
+        newGroupMembers = []
         guard let database else { return }
         do {
             let group = try database.createGroup(name: name, parentID: parent)
@@ -2795,7 +2800,12 @@ final class LibraryStore {
             membership[group.id] = []
             listOrder[group.id] = []
             collapsedGroups.remove(parent)
-            filter = .group(group.id)
+            if members.isEmpty {
+                filter = .group(group.id)
+            } else {
+                // Made from a font's Info: the font goes in, and the view stays where it is.
+                addToGroup(group.id, identities: members)
+            }
         } catch {
             alertMessage = error.localizedDescription
         }

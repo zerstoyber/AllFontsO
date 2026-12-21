@@ -375,7 +375,9 @@ struct NewsView: View {
             select(item, in: order.map(outsideFont))
         }
         .help("Click to open the foundry’s page for it, or drag it onto a list. The font file is not in the library.")
-        .draggable(FontDragItem(outsideName: item.name, outsideSource: item.source, outsideURL: item.url.absoluteString))
+        .fontDrag(title: item.name) {
+            FontDragItem(outsideName: item.name, outsideSource: item.source, outsideURL: item.url.absoluteString)
+        }
         .contextMenu {
             listMenuItems(item)
             Divider()

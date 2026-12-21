@@ -96,6 +96,7 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {
                 store.newGroupName = ""
                 store.newGroupParent = 0
+                store.newGroupMembers = []
             }
         } message: {
             Text("Drag fonts from the font list, or from Research, onto the list. Lists can be dragged into each other to nest them.")
@@ -228,21 +229,25 @@ struct ContentView: View {
     @ViewBuilder
     private var lastAction: some View {
         if !store.isLibraryReady {
-            ProgressView()
-                .controlSize(.mini)
             Text("Opening the library…")
                 .lineLimit(1)
+            ProgressView()
+                .controlSize(.mini)
         } else if store.isScanning {
-            if store.scanTotal > 0 {
-                ProgressView(value: Double(store.scanCompleted), total: Double(max(store.scanTotal, 1)))
-                    .controlSize(.mini)
-                    .frame(width: 88)
-            } else {
-                ProgressView()
-                    .controlSize(.mini)
-            }
+            // The name first, then the bar: the bar keeps its place while the name changes its length.
             Text(scanLabel)
+                .monospacedDigit()
                 .lineLimit(1)
+                .truncationMode(.middle)
+            Group {
+                if store.scanTotal > 0 {
+                    ProgressView(value: Double(store.scanCompleted), total: Double(max(store.scanTotal, 1)))
+                } else {
+                    ProgressView()
+                }
+            }
+            .controlSize(.mini)
+            .frame(width: 88)
             Button("Cancel") { store.cancelScan() }
                 .buttonStyle(.chip())
                 .help("Stop reading the folders")
@@ -1110,6 +1115,8 @@ private struct SidebarDropRow: View {
     private var row: some View {
         let selected = store.filter == filter
         let highlighted = targeted || confirmed
+        // While fonts are dragged, every row that takes them is outlined, so it is plain where they can go.
+        let inviting = onDrop != nil && !targeted && FontDragSession.shared.dragging.map { $0.sidebarKind.isEmpty } == true
         return HStack(spacing: 6) {
             Text(title)
                 .lineLimit(1)
@@ -1139,10 +1146,17 @@ private struct SidebarDropRow: View {
                     ? "Hide this folder’s fonts in the library. The folder stays here."
                     : "Show this folder’s fonts in the library again.")
             }
-            if confirmed {
-                Text("Added")
-                    .font(AppChrome.small)
+            if targeted {
+                Label("Add", systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+                    .font(AppChrome.type(10, weight: .medium))
                     .foregroundStyle(AppChrome.ink)
+            } else if confirmed {
+                Label("Added", systemImage: "checkmark")
+                    .labelStyle(.titleAndIcon)
+                    .font(AppChrome.type(10, weight: .medium))
+                    .foregroundStyle(AppChrome.ink)
+                    .transition(.opacity)
             }
             if let count {
                 // The arrow and the number each keep their own column, so the arrows line up down the navigation.
@@ -1188,10 +1202,16 @@ private struct SidebarDropRow: View {
         .overlay {
             if targeted {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(AppChrome.ink, lineWidth: 1)
+                    .strokeBorder(AppChrome.highlight, lineWidth: 1.5)
+            } else if inviting {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(AppChrome.ink.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
         }
-        .modifier(OptionalListDrag(item: dragItem))
+        .animation(.easeOut(duration: 0.15), value: targeted)
+        .animation(.easeOut(duration: 0.15), value: inviting)
+        .animation(.easeOut(duration: 0.25), value: confirmed)
+        .modifier(OptionalListDrag(item: dragItem, title: title))
         .onTapGesture {
             store.filter = filter
             switch filter {
@@ -1210,12 +1230,13 @@ private struct SidebarDropRow: View {
 
 private struct OptionalListDrag: ViewModifier {
     var item: FontDragItem?
+    var title: String
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let item {
             content
-                .draggable(item)
+                .fontDrag(title: title) { item }
                 .help(item.listName.isEmpty ? "Drag to rearrange" : "Drag to rearrange, or into the chat")
         } else {
             content
@@ -1281,7 +1302,8 @@ private struct SidebarFamilyRow: View {
             }
             store.choose(LibraryStore.FontPick(anchor: family.lead.id, ids: faces.map(\.id)), in: picks, scroll: true)
         }
-        .draggable(FontDragItem(identities: sidebarDragIdentities))
+        .fontDrag(title: family.name, count: faces.count) { FontDragItem(identities: sidebarDragIdentities) }
+        .opacity(FontDragSession.shared.draggedIdentities.contains(family.lead.identity) ? 0.4 : 1)
         .help("Click to select \(family.name). Command-click adds or removes, Shift-click selects the range. Drag the selection to move it, or onto Pinned, Compare, Shape, or Use.")
         .contextMenu {
             let acting = store.facesForAction(from: faces)

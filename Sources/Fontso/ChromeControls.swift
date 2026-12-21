@@ -1033,7 +1033,7 @@ struct CutStrip: View {
                 store.choose(LibraryStore.FontPick(anchor: face.id, ids: [face.id]), in: picks)
             }
         }
-        .draggable(FontDragItem(identities: pinnedDragIdentities(face)))
+        .fontDrag(title: face.family) { FontDragItem(identities: pinnedDragIdentities(face)) }
         .modifier(CardPlaceDrop(enabled: reorders, gap: large ? 6 : 5) { identities, after in
             place(identities, at: face, after: after)
         })

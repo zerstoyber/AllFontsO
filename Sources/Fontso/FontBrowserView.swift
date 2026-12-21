@@ -424,7 +424,9 @@ struct FontBrowserView: View {
                             familyRow(family)
                                 .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
                                 .tag(family.representative.id)
-                                .draggable(FontDragItem(identities: family.faces.map(\.identity)))
+                                .fontDrag(title: family.name, count: family.faces.count) {
+                                    FontDragItem(identities: family.faces.map(\.identity))
+                                }
                                 .modifier(ListReorderDrop(
                                     enabled: isGroupList && store.sort == .custom,
                                     family: family,
@@ -445,7 +447,9 @@ struct FontBrowserView: View {
                                     )
                                     .tag(child.id)
                                     .padding(.leading, 18)
-                                    .draggable(FontDragItem(identities: store.identitiesForDrag(child.face, wholeFile: true)))
+                                    .fontDrag(title: child.face.family) {
+                                        FontDragItem(identities: store.identitiesForDrag(child.face, wholeFile: true))
+                                    }
                                     .contextMenu { rowMenu(child.face) }
                                 }
                             }
